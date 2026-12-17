@@ -19,8 +19,8 @@ void main() {
     ]);
     expect(sift.isSelfInitiated, isTrue);
     expect(sift.isIllustrative, isTrue);
-    expect(sift.client, 'Self-initiated studio project');
-    expect(sift.timeline, 'Design study');
+    expect(sift.client, 'Studio brief');
+    expect(sift.timeline, 'Project overview');
     expect(sift.layout, CaseLayout.stickyChapters);
     expect(sift.chapters, hasLength(4));
     expect(sift.chapters.map((chapter) => chapter.number), ['01', '02', '03', '04']);
@@ -48,7 +48,15 @@ void main() {
       for (final name in ['Everyday', 'Daybreak', 'After Hours']) {
         expect(copy, contains(name), reason: locale.code);
       }
+      expect(copy, contains('PDF'), reason: locale.code);
+      expect(copy, contains('SVG'), reason: locale.code);
       expect(copy, isNot(contains('Fenwick')), reason: locale.code);
+      expect(copy.toLowerCase(), isNot(contains('self-initiated')), reason: locale.code);
+      expect(copy.toLowerCase(), isNot(contains('editable artwork')), reason: locale.code);
+      if (locale == SiteLocale.en) {
+        expect(copy, contains('Good coffee, simple choices'));
+        expect(copy, contains('Home coffee enthusiasts'));
+      }
       expect(sift.heroImage, english.heroImage);
       expect(sift.chapters.map((chapter) => chapter.image), english.chapters.map((chapter) => chapter.image));
       expect(sift.downloads.map((download) => download.href), [

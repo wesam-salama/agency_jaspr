@@ -312,23 +312,278 @@ class MotionRuntime {
   }
 
   void _mountProcessTimeline() {
+    final stage = web.document.getElementById('timelineStage') as web.HTMLElement?;
+    final pin = web.document.getElementById('timelinePin') as web.HTMLElement?;
     final timeline = web.document.getElementById('timelineEl') as web.HTMLElement?;
-    final fill = web.document.getElementById('timelineFill') as web.HTMLElement?;
-    if (timeline == null || fill == null) return;
-    final rows = childElements(timeline, '.process-step').cast<web.HTMLElement>();
-    int? pendingFrame;
+    final track = web.document.getElementById('processTrack') as web.HTMLElement?;
+    if (stage == null || pin == null || timeline == null || track == null) return;
+    final rtl = web.document.documentElement?.getAttribute('dir') == 'rtl';
+    final rows = childElements(track, '.process-step').cast<web.HTMLElement>();
+    final indicators = childElements(timeline, '.process-progress-step').cast<web.HTMLElement>();
+    int? renderFrame;
+    int? settleTimer;
+    int? settleFrame;
+    double horizontalTravel = 0;
+    double verticalTravel = 0;
+    double verticalStep = 0;
+    double stickyTop = 0;
+    double renderedTravel = 0;
+    double lastFrameTime = 0;
+    double lastWheelAt = 0;
+    int anchorStep = 0;
+    bool hasInitialRender = false;
+    bool approachingFromOutside = true;
+    bool isAutoSettling = false;
+    double settleStartY = 0;
+    double settleTargetY = 0;
+    double settleStartTime = 0;
+    double lastWrittenScrollY = 0;
 
-    void update() {
-      if (_disposed || !documentVisible || state.modalOpen) return;
-      final rect = timeline.getBoundingClientRect();
-      final progress = processProgress(
-        viewportHeight: web.window.innerHeight.toDouble(),
-        timelineTop: rect.top,
-        timelineHeight: rect.height,
-      );
-      fill.style.height = '${progress}px';
+    double stageTop() => stage.getBoundingClientRect().top + web.window.scrollY;
+
+    double pinStart() => stageTop() - stickyTop;
+
+    double scrollProgress() =>
+        processPinProgress(scrollY: web.window.scrollY, pinStart: pinStart(), verticalTravel: verticalTravel);
+
+    void setCurrentStep(int index) {
+      for (var step = 0; step < rows.length; step++) {
+        setClass(rows[step], 'is-current', step == index);
+        setClass(rows[step], 'is-complete', step < index);
+        if (step == index) {
+          rows[step].setAttribute('aria-current', 'step');
+        } else {
+          rows[step].removeAttribute('aria-current');
+        }
+      }
+      for (var step = 0; step < indicators.length; step++) {
+        setClass(indicators[step], 'is-current', step == index);
+        setClass(indicators[step], 'is-complete', step < index);
+      }
+    }
+
+    void applyTrack(double travel) {
+      final direction = rtl ? 1 : -1;
+      track.style.transform = 'translate3d(${direction * travel}px,0,0)';
+    }
+
+    void clearSettleTimer() {
+      if (settleTimer == null) return;
+      web.window.clearTimeout(settleTimer!);
+      settleTimer = null;
+    }
+
+    void stopAutoSettle() {
+      if (settleFrame != null) {
+        web.window.cancelAnimationFrame(settleFrame!);
+        settleFrame = null;
+      }
+      isAutoSettling = false;
+    }
+
+    double measurePanelHeight() {
+      final probe = timeline.cloneNode(true) as web.HTMLElement;
+      probe
+        ..removeAttribute('id')
+        ..style.position = 'absolute'
+        ..style.top = '0'
+        ..style.left = '-10000px'
+        ..style.width = '${timeline.clientWidth}px'
+        ..style.height = 'auto'
+        ..style.overflow = 'visible'
+        ..style.visibility = 'hidden';
+      final probeTrack = probe.querySelector('.process-list') as web.HTMLElement;
+      probeTrack
+        ..removeAttribute('id')
+        ..style.position = 'relative'
+        ..style.inset = 'auto'
+        ..style.display = 'flex'
+        ..style.flexDirection = 'column'
+        ..style.alignItems = 'stretch'
+        ..style.width = '100%'
+        ..style.height = 'auto'
+        ..style.transform = 'none'
+        ..style.overflow = 'visible';
+      final probeRows = childElements(probeTrack, '.process-step').cast<web.HTMLElement>();
+      for (final row in probeRows) {
+        row
+          ..style.flex = '0 0 auto'
+          ..style.width = '100%'
+          ..style.height = 'auto'
+          ..style.minHeight = '0'
+          ..style.overflow = 'visible'
+          ..style.alignSelf = 'stretch';
+      }
+      web.document.body!.append(probe);
+      final height = probeRows.map((row) => row.getBoundingClientRect().height).fold<double>(0, math.max);
+      probe.remove();
+      return height;
+    }
+
+    void resetEnhancedLayout() {
+      clearSettleTimer();
+      stopAutoSettle();
+      if (renderFrame != null) {
+        web.window.cancelAnimationFrame(renderFrame!);
+        renderFrame = null;
+      }
+      lastFrameTime = 0;
+      hasInitialRender = false;
+      approachingFromOutside = true;
+      renderedTravel = 0;
+      setClass(_body, 'process-scroll', false);
+      stage.style.removeProperty('height');
+      pin.style.removeProperty('top');
+      timeline.style.removeProperty('height');
+      track.style.removeProperty('transform');
+      track.style.removeProperty('width');
+      horizontalTravel = 0;
+      verticalTravel = 0;
+      verticalStep = 0;
+      stickyTop = 0;
       for (final row in rows) {
-        setClass(row, 'is-active', processStepActive(row.offsetTop.toDouble(), progress));
+        setClass(row, 'is-current', false);
+        setClass(row, 'is-complete', false);
+        row.removeAttribute('aria-current');
+      }
+      for (final indicator in indicators) {
+        setClass(indicator, 'is-current', false);
+        setClass(indicator, 'is-complete', false);
+      }
+    }
+
+    void configure() {
+      if (_disposed) return;
+      final enhanced = !reduced && web.window.innerHeight >= 620;
+      setClass(_body, 'process-scroll', enhanced);
+      if (!enhanced) {
+        resetEnhancedLayout();
+        return;
+      }
+      final previousHorizontalTravel = horizontalTravel;
+      track.style.width = '${timeline.clientWidth}px';
+      final listTop = web.window.innerWidth <= 600 ? 30.0 : 36.0;
+      final measuredTimelineHeight = measurePanelHeight() + listTop;
+      final headerHeight =
+          double.tryParse(
+            web.window
+                .getComputedStyle(web.document.documentElement!)
+                .getPropertyValue('--header-height')
+                .replaceAll('px', '')
+                .trim(),
+          ) ??
+          72;
+      final availableHeight = web.window.innerHeight - headerHeight - 24;
+      timeline.style.height = '${measuredTimelineHeight}px';
+      final pinHeight = pin.getBoundingClientRect().height;
+      if (pinHeight > availableHeight) {
+        // Dense translations use the simple reading flow instead of a clipped panel.
+        resetEnhancedLayout();
+        return;
+      }
+      final maxTop = math.max(headerHeight + 12, web.window.innerHeight - pinHeight - 12).toDouble();
+      stickyTop = ((headerHeight + web.window.innerHeight - pinHeight) / 2)
+          .clamp(headerHeight + 12, maxTop)
+          .toDouble();
+      pin.style.top = '${stickyTop}px';
+      horizontalTravel = (timeline.clientWidth * math.max(0, rows.length - 1)).toDouble();
+      if (hasInitialRender && previousHorizontalTravel > 0 && horizontalTravel != previousHorizontalTravel) {
+        renderedTravel = renderedTravel * (horizontalTravel / previousHorizontalTravel);
+      }
+      // Each step gets a touchpad-friendly scroll span while the panel is pinned.
+      verticalStep = processStepScrollDistance(web.window.innerHeight.toDouble());
+      verticalTravel = verticalStep * math.max(0, rows.length - 1);
+      stage.style.height = '${pin.offsetHeight + verticalTravel}px';
+    }
+
+    void renderNow({bool snap = false}) {
+      if (_disposed) return;
+      if (reduced) {
+        configure();
+        return;
+      }
+      if (!web.document.body!.classList.contains('process-scroll')) return;
+      if (!documentVisible || state.modalOpen) return;
+      final progress = scrollProgress();
+      final targetTravel = horizontalTravel * progress;
+      if (snap || !hasInitialRender) {
+        renderedTravel = targetTravel;
+        hasInitialRender = true;
+      }
+      final nearestStep = processActiveStep(progress: progress, stepCount: rows.length);
+      final stepOffset = pinStart() + verticalStep * nearestStep;
+      if (rows.length > 1 && (web.window.scrollY - stepOffset).abs() <= 2 && (targetTravel - renderedTravel).abs() < 0.5) {
+        renderedTravel = horizontalTravel * nearestStep / (rows.length - 1);
+      }
+      final displayProgress = horizontalTravel > 0 ? (renderedTravel / horizontalTravel).clamp(0.0, 1.0) : progress;
+      final displayStep = processActiveStep(progress: displayProgress, stepCount: rows.length);
+      applyTrack(renderedTravel);
+      if (rows.isNotEmpty) {
+        setCurrentStep(displayStep);
+        final offset = web.window.scrollY - pinStart();
+        if (offset < -20) {
+          anchorStep = 0;
+          approachingFromOutside = true;
+        } else if (offset > verticalTravel + 20) {
+          anchorStep = rows.length - 1;
+          approachingFromOutside = true;
+        }
+      }
+    }
+
+    void renderTick(double timestamp) {
+      renderFrame = null;
+      if (_disposed || reduced) {
+        if (reduced) configure();
+        return;
+      }
+      if (!web.document.body!.classList.contains('process-scroll')) return;
+      if (!documentVisible || state.modalOpen) return;
+
+      final progress = scrollProgress();
+      var targetTravel = horizontalTravel * progress;
+      final nearestStep = processActiveStep(progress: progress, stepCount: rows.length);
+      final stepOffset = pinStart() + verticalStep * nearestStep;
+      if (rows.length > 1 && (web.window.scrollY - stepOffset).abs() <= 2) {
+        targetTravel = horizontalTravel * nearestStep / (rows.length - 1);
+      }
+
+      if (!hasInitialRender) {
+        renderedTravel = targetTravel;
+        hasInitialRender = true;
+      } else {
+        final dt = lastFrameTime == 0 ? 1 / 60 : ((timestamp - lastFrameTime) / 1000).clamp(0.001, 0.05);
+        // Frame-rate independent damping smooths discrete wheel ticks and trackpad inertia.
+        final alpha = 1 - math.exp(-18.0 * dt);
+        renderedTravel += (targetTravel - renderedTravel) * alpha;
+        if ((targetTravel - renderedTravel).abs() < 0.35) {
+          renderedTravel = targetTravel;
+        }
+      }
+      lastFrameTime = timestamp;
+
+      final displayProgress = horizontalTravel > 0 ? (renderedTravel / horizontalTravel).clamp(0.0, 1.0) : progress;
+      final displayStep = processActiveStep(progress: displayProgress, stepCount: rows.length);
+      applyTrack(renderedTravel);
+      if (rows.isNotEmpty) {
+        setCurrentStep(displayStep);
+        if (!isAutoSettling) {
+          final offset = web.window.scrollY - pinStart();
+          if (offset < -20) {
+            anchorStep = 0;
+            approachingFromOutside = true;
+          } else if (offset > verticalTravel + 20) {
+            anchorStep = rows.length - 1;
+            approachingFromOutside = true;
+          }
+        }
+      }
+
+      if ((targetTravel - renderedTravel).abs() >= 0.35) {
+        renderFrame ??= web.window.requestAnimationFrame(renderTick.toJS);
+      } else {
+        lastFrameTime = 0;
+        if (rows.isNotEmpty) setCurrentStep(nearestStep);
       }
     }
 
@@ -336,33 +591,186 @@ class MotionRuntime {
     // One pending callback coalesces scroll, resize and layout notifications.
     void schedule() {
       if (_disposed) return;
-      if (reduced || !documentVisible || state.modalOpen) {
-        if (pendingFrame != null) web.window.cancelAnimationFrame(pendingFrame!);
-        pendingFrame = null;
-        update();
+      if (reduced) {
+        if (renderFrame != null) web.window.cancelAnimationFrame(renderFrame!);
+        renderFrame = null;
+        lastFrameTime = 0;
+        stopAutoSettle();
+        renderNow(snap: true);
         return;
       }
-      pendingFrame ??= web.window.requestAnimationFrame(
-        ((double timestamp) {
-          pendingFrame = null;
-          update();
+      if (!documentVisible || state.modalOpen) {
+        if (renderFrame != null) web.window.cancelAnimationFrame(renderFrame!);
+        renderFrame = null;
+        lastFrameTime = 0;
+        stopAutoSettle();
+        return;
+      }
+      renderFrame ??= web.window.requestAnimationFrame(renderTick.toJS);
+    }
+
+    void beginSettleScroll(double targetY, int targetStep) {
+      clearSettleTimer();
+      stopAutoSettle();
+      if ((web.window.scrollY - targetY).abs() <= 1.5) {
+        anchorStep = targetStep;
+        approachingFromOutside = false;
+        schedule();
+        return;
+      }
+      isAutoSettling = true;
+      settleStartY = web.window.scrollY;
+      settleTargetY = targetY;
+      settleStartTime = 0;
+      lastWrittenScrollY = settleStartY;
+      final distance = (settleTargetY - settleStartY).abs();
+      final durationMs = (200 + distance * 0.45).clamp(220.0, 380.0);
+
+      void step(double timestamp) {
+        settleFrame = null;
+        if (_disposed || reduced || !isAutoSettling || !documentVisible || state.modalOpen) {
+          stopAutoSettle();
+          return;
+        }
+        if ((web.window.scrollY - lastWrittenScrollY).abs() > 4) {
+          stopAutoSettle();
+          return;
+        }
+        if (settleStartTime == 0) settleStartTime = timestamp - 16.0;
+        final t = ((timestamp - settleStartTime) / durationMs).clamp(0.0, 1.0);
+        final eased = 1 - math.pow(1 - t, 3).toDouble();
+        final nextY = settleStartY + (settleTargetY - settleStartY) * eased;
+        lastWrittenScrollY = nextY;
+        web.window.scrollTo(web.ScrollToOptions(top: nextY, behavior: 'instant'));
+        schedule();
+        if (t < 1.0) {
+          settleFrame = web.window.requestAnimationFrame(step.toJS);
+        } else {
+          isAutoSettling = false;
+          anchorStep = targetStep;
+          approachingFromOutside = false;
+          schedule();
+        }
+      }
+
+      settleFrame = web.window.requestAnimationFrame(step.toJS);
+    }
+
+    void scheduleSettle({int delayMs = 220}) {
+      clearSettleTimer();
+      if (isAutoSettling || reduced) return;
+      settleTimer = web.window.setTimeout(
+        (() {
+          settleTimer = null;
+          if (_disposed || reduced || verticalTravel <= 0 || rows.length < 2) return;
+          if (!documentVisible || state.modalOpen || !_body.classList.contains('process-scroll')) return;
+          final sinceWheel = web.window.performance.now() - lastWheelAt;
+          if (sinceWheel < 200) {
+            scheduleSettle(delayMs: (220 - sinceWheel).ceil());
+            return;
+          }
+          final offset = web.window.scrollY - pinStart();
+          if (offset <= 0 || offset >= verticalTravel) {
+            if (offset < -20) {
+              anchorStep = 0;
+              approachingFromOutside = true;
+            } else if (offset <= 0) {
+              anchorStep = 0;
+              approachingFromOutside = false;
+            } else if (offset > verticalTravel + 20) {
+              anchorStep = rows.length - 1;
+              approachingFromOutside = true;
+            } else {
+              anchorStep = rows.length - 1;
+              approachingFromOutside = false;
+            }
+            return;
+          }
+          final progress = scrollProgress();
+          final targetStep = approachingFromOutside
+              ? processActiveStep(progress: progress, stepCount: rows.length)
+              : processSettleStep(progress: progress, stepCount: rows.length, anchorStep: anchorStep);
+          final targetY = pinStart() + verticalStep * targetStep;
+          beginSettleScroll(targetY, targetStep);
         }).toJS,
+        null,
+        delayMs,
       );
     }
 
-    events.listen(web.window, 'scroll', (_) => schedule(), passive: true);
-    events.listen(web.window, 'resize', (_) => schedule(), passive: true);
-    events.listen(web.window, 'load', (_) => schedule());
+    void goToStep(int index) {
+      clearSettleTimer();
+      stopAutoSettle();
+      if (verticalTravel <= 0 || rows.isEmpty) return;
+      final bounded = index.clamp(0, rows.length - 1).toInt();
+      anchorStep = bounded;
+      approachingFromOutside = false;
+      final target = pinStart() + verticalStep * bounded;
+      if ((web.window.scrollY - target).abs() > 2) {
+        web.window.scrollTo(web.ScrollToOptions(top: target, behavior: 'instant'));
+      }
+      setCurrentStep(bounded);
+      schedule();
+    }
+
+    events.listen(web.document, 'keydown', (event) {
+      if (!track.matches(':focus')) return;
+      if (!event.isA<web.KeyboardEvent>() || rows.isEmpty) return;
+      final key = event as web.KeyboardEvent;
+      if (!const {'ArrowLeft', 'ArrowRight', 'Home', 'End'}.contains(key.key)) return;
+      key.preventDefault();
+      if (key.key == 'Home') {
+        goToStep(0);
+      } else if (key.key == 'End') {
+        goToStep(rows.length - 1);
+      } else {
+        final forward = rtl ? key.key == 'ArrowLeft' : key.key == 'ArrowRight';
+        final current = processActiveStep(progress: scrollProgress(), stepCount: rows.length);
+        goToStep(current + (forward ? 1 : -1));
+      }
+    });
+
+    events.listen(web.window, 'scroll', (_) {
+      schedule();
+      if (!isAutoSettling) scheduleSettle();
+    }, passive: true);
+    events.listen(web.window, 'wheel', (_) {
+      lastWheelAt = web.window.performance.now();
+      stopAutoSettle();
+      scheduleSettle();
+    }, passive: true);
+    events.listen(web.window, 'touchstart', (_) {
+      stopAutoSettle();
+      clearSettleTimer();
+    }, passive: true);
+    events.listen(web.window, 'touchmove', (_) {
+      lastWheelAt = web.window.performance.now();
+      stopAutoSettle();
+      scheduleSettle();
+    }, passive: true);
+    events.listen(web.window, 'load', (_) {
+      configure();
+      renderNow(snap: true);
+    });
+    events.listen(web.window, 'resize', (_) {
+      configure();
+      renderNow(snap: true);
+    }, passive: true);
     addPolicyListener(schedule);
     _cleanup.add(() {
       removePolicyListener(schedule);
-      if (pendingFrame != null) web.window.cancelAnimationFrame(pendingFrame!);
-      pendingFrame = null;
+      clearSettleTimer();
+      stopAutoSettle();
+      if (renderFrame != null) web.window.cancelAnimationFrame(renderFrame!);
+      renderFrame = null;
     });
     try {
       final observer =
           web.ResizeObserver(
-              ((JSArray<web.ResizeObserverEntry> entries, web.ResizeObserver observer) => schedule()).toJS,
+              ((JSArray<web.ResizeObserverEntry> entries, web.ResizeObserver observer) {
+                configure();
+                schedule();
+              }).toJS,
             )
             ..observe(timeline)
             ..observe(web.document.body!);
@@ -370,7 +778,8 @@ class MotionRuntime {
     } catch (_) {
       // Initial, scroll, resize and load updates remain available without RO.
     }
-    update();
+    configure();
+    renderNow(snap: true);
   }
 
   final List<void Function()> _cleanup = [];

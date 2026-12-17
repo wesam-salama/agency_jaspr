@@ -220,6 +220,7 @@ CaseStudy _localizedCase(CaseStudy base, _CaseCopy copy) {
     transition: base.transition,
     heroImage: base.heroImage,
     heroAlt: copy.heroAlt ?? base.heroAlt,
+    video: base.video,
     tag: copy.tag,
     client: copy.client ?? base.client,
     role: copy.role,

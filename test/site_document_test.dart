@@ -156,7 +156,11 @@ void main() {
 
     final process = document.querySelector('#process .process-list')!;
     expect(process.localName, 'ol');
+    expect(process.attributes['role'], 'region');
+    expect(process.attributes['tabindex'], '0');
+    expect(process.attributes['aria-keyshortcuts'], 'ArrowLeft ArrowRight Home End');
     expect(process.children.map((step) => step.localName), everyElement('li'));
+    expect(process.children, hasLength(6));
     expect(
       process.querySelectorAll('h3').map((heading) => heading.text),
       orderedEquals(['Connect', 'Define', 'Design', 'Build', 'Launch', 'Maintain']),
@@ -169,6 +173,26 @@ void main() {
       expect(faq.querySelector('summary svg')?.attributes['aria-hidden'], 'true');
       expect(faq.querySelector('summary svg')?.attributes['focusable'], 'false');
       expect(_normaliseWhitespace(faq.querySelector('.faq-question')!.text), isNotEmpty);
+    }
+  });
+
+  testServer('localizes the footer invitation and keeps the six-step list available in every route', (tester) async {
+    tester.pumpComponent(buildAgencyDocument());
+    for (final locale in SiteLocale.values) {
+      final path = locale == SiteLocale.en ? '/' : '/${locale.pathSegment}/';
+      final document = (await tester.request(path)).document!;
+      final content = siteContentFor(locale);
+      final footer = document.querySelector('#siteFooter')!;
+      final process = document.querySelector('#processTrack')!;
+
+      expect(_normaliseWhitespace(footer.text), contains(content.t(UiTextKey.footerCopy)));
+      expect(process.children, hasLength(6));
+      expect(process.attributes['aria-label'], content.t(UiTextKey.processScrollerAria));
+      expect(
+        _normaliseWhitespace(document.querySelector('.process-hint')!.text),
+        content.t(UiTextKey.processScrollerHint),
+      );
+      expect(document.documentElement?.attributes['dir'], locale.direction);
     }
   });
 
@@ -235,6 +259,7 @@ void main() {
     expect(document.body!.text, isNot(contains('Pause animations')));
     expect(footer.querySelectorAll('.footer-row'), hasLength(1));
     expect(footer.querySelector('.logo')!.attributes['href'], '#top');
+    expect(_normaliseWhitespace(footer.text), contains('Every line leads to a conversation'));
     expect(links.map((link) => link.attributes['href']), ['mailto:hello@cr8.media', '#top']);
     expect(links.map((link) => _normaliseWhitespace(link.text)), ['hello@cr8.media', 'Back to top']);
     expect(footer.querySelectorAll('.footer-main, .footer-bottom, button'), isEmpty);

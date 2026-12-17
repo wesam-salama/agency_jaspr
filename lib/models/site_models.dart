@@ -71,6 +71,13 @@ class CaseFigure {
   final String caption;
 }
 
+class CaseVideo {
+  const CaseVideo({required this.source, required this.poster});
+
+  final String source;
+  final String poster;
+}
+
 class CaseQuote {
   const CaseQuote(this.text, this.attribution);
 
@@ -126,6 +133,7 @@ class CaseStudy {
     required this.layout,
     required this.lede,
     this.heroAlt,
+    this.video,
     this.isSelfInitiated = false,
     this.paragraphs = const [],
     this.facts = const [],
@@ -142,6 +150,7 @@ class CaseStudy {
   final CaseTransition transition;
   final String heroImage;
   final String? heroAlt;
+  final CaseVideo? video;
   final String tag;
   final String client;
   final String role;

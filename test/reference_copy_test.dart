@@ -74,8 +74,9 @@ void main() {
       expect(text(rows[i].querySelector('p')), expected['description']);
       expect(texts(rows[i], 'li'), expected['deliverables']);
     }
-    expect(document.querySelector('#timelineEl #timelineFill'), isNotNull);
-    expect(document.querySelector('#timelineFill')!.attributes['aria-hidden'], 'true');
+    final progress = document.querySelector('#timelineEl .process-progress')!;
+    expect(progress.attributes['aria-hidden'], 'true');
+    expect(progress.querySelectorAll('.process-progress-step'), hasLength(6));
     final engagements = document.querySelectorAll('.engagement-option');
     for (var i = 0; i < engagements.length; i++) {
       final expected = reference['engagement'][i];
@@ -100,7 +101,10 @@ void main() {
     expect(text(contact.querySelector('#constelReset')), reference['contact']['reset']);
     expect(text(contact.querySelector('#constelNote')), reference['contact']['empty']);
     expect(text(contact.querySelector('#draftButton')), reference['contact']['submit']);
-    expect(text(document.querySelector('#siteFooter .footer-copy')), reference['footer']);
+    expect(
+      text(document.querySelector('#siteFooter .footer-copy')),
+      reference['footer'].replaceAll('ends at a conversation', 'leads to a conversation'),
+    );
     expect(document.querySelectorAll('.example-label, #cmExample, #cmDescription'), isEmpty);
     expect(text(document.querySelector('#cmClose')), 'Close ✕');
     expect(text(document.querySelector('#cmNext')), 'Next project →');

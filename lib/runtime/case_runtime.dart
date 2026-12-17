@@ -205,6 +205,34 @@ class CaseRuntime {
     }
     final content = _element('div');
     _appendParagraphs(content, study.paragraphs);
+    if (study.video case final video?) {
+      final figure = _element('figure', classes: 'cm-fig cm-video');
+      final player = _element(
+        'video',
+        attributes: {
+          'controls': '',
+          'playsinline': '',
+          'preload': 'metadata',
+          'poster': video.poster,
+          'aria-label': this.content.t(UiTextKey.caseVideoAria, values: {'name': study.name}),
+        },
+      );
+      final source = web.document.createElement('source') as web.HTMLSourceElement
+        ..src = video.source
+        ..type = 'video/mp4';
+      player
+        ..append(source)
+        ..append(web.document.createTextNode(this.content.t(UiTextKey.caseVideoFallback)));
+      figure
+        ..append(player)
+        ..append(
+          _element(
+            'figcaption',
+            text: this.content.t(UiTextKey.caseVideoCaption, values: {'name': study.name}),
+          ),
+        );
+      content.append(figure);
+    }
     _appendFigures(content, study);
     if (study.quote case final quote?) content.append(_quote(quote, study));
     split
@@ -431,7 +459,16 @@ class CaseRuntime {
 
   void _appendParagraphs(web.HTMLElement parent, List<String> paragraphs) {
     for (final paragraph in paragraphs) {
-      parent.append(_element('p', classes: 'cm-paras', text: paragraph));
+      final element = _element('p', classes: 'cm-paras');
+      final headingEnd = paragraph.indexOf(' — ');
+      if (headingEnd > 0) {
+        element
+          ..append(_element('strong', text: paragraph.substring(0, headingEnd)))
+          ..append(web.document.createTextNode(paragraph.substring(headingEnd + 3)));
+      } else {
+        element.textContent = paragraph;
+      }
+      parent.append(element);
     }
   }
 

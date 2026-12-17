@@ -17,3 +17,8 @@ h1,h2,h3{overflow-wrap:anywhere}.page-heading>*,.project-title-row>*,.hero-copy,
 
 /* Keep the positioning in whole words at every viewport. */
 .hero-copy h1{max-width:none;overflow-wrap:normal}
+
+/* Scale the standalone Form wordmark without changing its artwork ratio. */
+.brand{inline-size:clamp(136px,18vw,192px);flex:0 1 clamp(136px,18vw,192px)}
+.brand img{inline-size:100%;block-size:auto;aspect-ratio:16/5;object-fit:contain;object-position:left center}
+[dir=rtl] .brand img{object-position:right center}

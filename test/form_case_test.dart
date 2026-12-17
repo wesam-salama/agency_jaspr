@@ -25,11 +25,13 @@ void main() {
     expect(form.transition, CaseTransition.accentCurtain);
     expect(form.isSelfInitiated, isTrue);
     expect(form.isIllustrative, isTrue);
-    expect(form.client, 'Self-initiated studio project');
-    expect(form.timeline, 'Design & implementation study');
+    expect(form.client, 'Studio brief');
+    expect(form.timeline, 'Project overview');
     expect(form.quote, isNull);
     expect(form.metrics, isEmpty);
     expect(form.chapters, isEmpty);
+    expect(form.video?.source, 'assets/selected-work/form/form-walkthrough.mp4');
+    expect(form.video?.poster, 'assets/selected-work/form/project-desktop.webp');
     expect(card.index, '02');
     expect(card.year, '2026');
     expect(card.category, 'Rebrand & website relaunch');
@@ -69,13 +71,19 @@ void main() {
         for (final fact in form.facts) '${fact.label} ${fact.value}',
         for (final figure in form.figures) figure.caption,
       ].join(' ');
-      for (final name in ['Courtyard House', 'Line Studio', 'Shore Library']) {
-        expect(copy, contains(name), reason: locale.code);
-      }
-      for (final fact in ['2025', '2026', '240 m²', '180 m²', '620 m²', '3:4']) {
+      for (final fact in ['2026', '3:4']) {
         expect(copy, contains(fact), reason: locale.code);
       }
+      expect(copy, contains('Cormorant Garamond'), reason: locale.code);
+      expect(copy, contains('IBM Plex Sans Arabic'), reason: locale.code);
+      if (locale == SiteLocale.en) {
+        for (final material in ['Chalk', 'charcoal', 'sage', 'clay']) {
+          expect(copy, contains(material));
+        }
+      }
       expect(form.heroAlt, isNotEmpty);
+      expect(form.video?.source, source.video?.source);
+      expect(form.video?.poster, source.video?.poster);
       expect(content.workProjects[1].cardAlt, isNotEmpty);
       expect(form.facts, hasLength(8));
       expect(form.paragraphs, hasLength(6));
@@ -86,6 +94,8 @@ void main() {
       expect(form.quote, isNull);
       expect(form.metrics, isEmpty);
       expect(copy, isNot(contains('Loop')));
+      expect(copy.toLowerCase(), isNot(contains('self-initiated')));
+      expect(copy.toLowerCase(), isNot(contains('static study')));
       expect(form.downloads.map((link) => link.href), source.downloads.map((link) => link.href));
       expect(form.downloads.map((link) => link.isDownload), [false, false, true]);
       for (final link in form.downloads) {
@@ -116,6 +126,8 @@ void main() {
       expect(imageAssetFor(source), isNotNull, reason: source);
       expect(File('web/$source').existsSync(), isTrue, reason: source);
     }
+    expect(File('web/${form.video!.source}').existsSync(), isTrue);
+    expect(File('web/${form.video!.poster}').existsSync(), isTrue);
     for (final link in form.downloads) {
       expect(File('web/${link.href}').existsSync(), isTrue, reason: link.href);
     }
